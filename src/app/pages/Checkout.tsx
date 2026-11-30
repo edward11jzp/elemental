@@ -204,7 +204,7 @@ export default function Checkout() {
   // Subtotal "equivalente a retail": referencia para mostrar el ahorro
   // cuando el carrito califica para precio al por mayor.
   const regularPrice = cart.reduce((sum, item) => {
-    const retailUnit = getRetailUnitPrice(item.product) + getSizeUpcharge(item.size);
+    const retailUnit = getRetailUnitPrice(item.product) + getSizeUpcharge(item.size, item.product);
     return sum + retailUnit * item.quantity;
   }, 0);
   const savings = cartItemCount >= WHOLESALE_THRESHOLD ? Math.max(0, regularPrice - cartTotal) : 0;

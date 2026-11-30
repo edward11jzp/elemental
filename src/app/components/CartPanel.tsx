@@ -17,7 +17,7 @@ export default function CartPanel() {
   // por detal del propio producto (incluyendo el recargo de talla). Sirve como
   // referencia para mostrar el ahorro cuando el carrito está en wholesale.
   const regularPrice = cart.reduce((sum, item) => {
-    const retailUnit = getRetailUnitPrice(item.product) + getSizeUpcharge(item.size);
+    const retailUnit = getRetailUnitPrice(item.product) + getSizeUpcharge(item.size, item.product);
     return sum + retailUnit * item.quantity;
   }, 0);
   const savings = cartItemCount >= WHOLESALE_THRESHOLD ? Math.max(0, regularPrice - cartTotal) : 0;

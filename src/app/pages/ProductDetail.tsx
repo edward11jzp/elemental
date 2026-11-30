@@ -507,7 +507,7 @@ export default function ProductDetail() {
     }
 
     // Size upcharge (2XL/3XL/4XL) per unit
-    const sizeUpcharge = getSizeUpcharge(selectedSize);
+    const sizeUpcharge = getSizeUpcharge(selectedSize, product);
 
     // Calculate total customization price from all logo instances
     if (isCustom && product.customPricing) {

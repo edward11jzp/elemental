@@ -211,7 +211,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       if (l.free || !l.id) return l;
       const p = products.find((x) => x.id === l.id);
       if (!p) return l;
-      const np = basePrice(p, m) + getSizeUpcharge(l.size) + getColorUpcharge(l.color) + printsSum(l);
+      const np = basePrice(p, m) + getSizeUpcharge(l.size, p) + getColorUpcharge(l.color) + printsSum(l);
       if (np !== l.price) changed++;
       return { ...l, price: np };
     });
@@ -259,7 +259,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       return [
         ...prev,
         { key, id: p.id, name: p.name, image: p.image, sizes: p.sizes, size, color, qty: 1,
-          price: basePrice(p, mode) + getSizeUpcharge(size) + getColorUpcharge(color),
+          price: basePrice(p, mode) + getSizeUpcharge(size, p) + getColorUpcharge(color),
           stock: qtyAt(sIdx, p.id, vendeEn, size, color) },
       ];
     });
@@ -277,7 +277,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
         }
         const p = products.find((x) => x.id === l.id);
         if (p) {
-          next.price = basePrice(p, mode) + getSizeUpcharge(next.size) + getColorUpcharge(next.color) + printsSum(next);
+          next.price = basePrice(p, mode) + getSizeUpcharge(next.size, p) + getColorUpcharge(next.color) + printsSum(next);
           next.stock = qtyAt(sIdx, p.id, vendeEn, next.size ?? '', next.color ?? '');
         }
       }

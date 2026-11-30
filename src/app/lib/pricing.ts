@@ -21,8 +21,15 @@ export function getColorUpcharge(color: string | undefined | null): number {
 
 // Devuelve el recargo por unidad para una talla dada.
 // 0 si la talla no tiene recargo o es undefined.
-export function getSizeUpcharge(size: string | undefined | null): number {
-  if (!size) return 0;
+// El recargo por talla aplica solo a las franelas (no a hoodies, suéteres, etc.).
+export function esFranela(p?: { name?: string; subcategory?: string } | null): boolean {
+  if (!p) return true;
+  const t = `${p.name ?? ''} ${p.subcategory ?? ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  return /FRANELA(?!LLA)|T-SHIRT|CAMISETA/.test(t);
+}
+
+export function getSizeUpcharge(size: string | undefined | null, product?: { name?: string; subcategory?: string } | null): number {
+  if (!size || !esFranela(product)) return 0;
   return SIZE_UPCHARGES[size] ?? 0;
 }
 
@@ -56,5 +63,5 @@ export function getUnitPrice(
   totalCartQuantity: number,
   color?: string | null,
 ): number {
-  return getBaseUnitPrice(product, totalCartQuantity) + getSizeUpcharge(size) + getColorUpcharge(color);
+  return getBaseUnitPrice(product, totalCartQuantity) + getSizeUpcharge(size, product) + getColorUpcharge(color);
 }
