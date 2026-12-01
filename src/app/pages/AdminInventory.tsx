@@ -151,13 +151,14 @@ export default function AdminInventory() {
       toast.error('Por favor ingresa un precio al por mayor válido');
       return;
     }
-    if (!newProduct.stock || parseInt(newProduct.stock) < 0) {
+    if (newProduct.stock === '' || isNaN(parseInt(newProduct.stock)) || parseInt(newProduct.stock) < 0) {
       toast.error('Por favor ingresa una cantidad de stock válida');
       return;
     }
     const validImages = imagePreviews.filter(img => img.trim() !== '');
-    if (validImages.length === 0 && !newProduct.image.trim()) {
-      toast.error('Por favor sube al menos una imagen');
+    // La foto solo es obligatoria para lo que se muestra en la tienda en línea.
+    if (validImages.length === 0 && !String(newProduct.image ?? '').trim() && (newProduct as any).web !== false) {
+      toast.error('Por favor sube al menos una imagen (los productos de la tienda en línea la necesitan)');
       return;
     }
 
@@ -438,13 +439,14 @@ export default function AdminInventory() {
       toast.error('Por favor ingresa un precio al por mayor válido');
       return;
     }
-    if (!editingProduct.stock || parseInt(editingProduct.stock.toString()) < 0) {
+    if (editingProduct.stock === '' || editingProduct.stock == null || isNaN(parseInt(String(editingProduct.stock))) || parseInt(String(editingProduct.stock)) < 0) {
       toast.error('Por favor ingresa una cantidad de stock válida');
       return;
     }
     const validImages = imagePreviews.filter(img => img.trim() !== '');
-    if (validImages.length === 0 && !editingProduct.image.trim()) {
-      toast.error('Por favor sube al menos una imagen');
+    // Cambiar precio o costo no exige foto; solo la tienda en línea la necesita.
+    if (validImages.length === 0 && !String(editingProduct.image ?? '').trim() && editingProduct.web !== false) {
+      toast.error('Por favor sube al menos una imagen (los productos de la tienda en línea la necesitan)');
       return;
     }
 
@@ -456,8 +458,8 @@ export default function AdminInventory() {
         price: typeof retailPrice === 'string' ? parseFloat(retailPrice) : retailPrice,
         retailPrice: typeof retailPrice === 'string' ? parseFloat(retailPrice) : retailPrice,
         wholesalePrice: typeof wholesalePrice === 'string' ? parseFloat(wholesalePrice) : wholesalePrice,
-        image: validImages[0] || editingProduct.image,
-        images: validImages.length > 0 ? validImages : [editingProduct.image],
+        image: validImages[0] || editingProduct.image || '',
+        images: validImages.length > 0 ? validImages : editingProduct.image ? [editingProduct.image] : [],
         description: editingProduct.description,
         stock: typeof editingProduct.stock === 'string' ? parseInt(editingProduct.stock) : editingProduct.stock,
         allowCustom: editingProduct.allowCustom,
