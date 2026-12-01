@@ -74,8 +74,10 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
   // Tallas y colores con existencias en la sede, para no vender lo que no hay.
   const filasDe = (id: string) => (sIdx.get(id) ?? []).filter((r) => (!vendeEn || r.locationId === vendeEn) && r.qty > 0);
   // Por encargo se puede pedir cualquier talla o color del producto, haya o no.
+  // Todas las tallas y colores que existen del producto (en cualquier tienda o en su ficha),
+  // aunque en esta talla o tienda no haya existencias: se muestra cuántas hay de cada uno.
   const tallasCon = (id: string) =>
-    ordenTallas([...new Set([...filasDe(id).map((r) => r.size), ...(encargo ? products.find((p) => p.id === id)?.sizes ?? [] : [])])]);
+    ordenTallas([...new Set([...(sIdx.get(id) ?? []).map((r) => r.size), ...(products.find((p) => p.id === id)?.sizes ?? [])])]);
   // Lo que hay del producto en las demas sedes, para avisar al cliente.
   const enOtrasSedes = (id: string) =>
     (sIdx.get(id) ?? [])
@@ -85,9 +87,9 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
         acc.set(nombre, (acc.get(nombre) ?? 0) + r.qty);
         return acc;
       }, new Map<string, number>());
-  const coloresCon = (id: string, size: string) =>
-    [...new Set([...filasDe(id).filter((r) => (r.size ?? '') === (size ?? '')).map((r) => r.color),
-                 ...(encargo ? products.find((p) => p.id === id)?.colors ?? [] : [])])];
+  const coloresCon = (id: string, _size?: string) =>
+    [...new Set([...(sIdx.get(id) ?? []).map((r) => r.color), ...(products.find((p) => p.id === id)?.colors ?? [])])]
+      .sort((a, b) => a.localeCompare(b));
 
   const { products } = useApp();
   const { settings, isAdmin } = ctx;
@@ -272,7 +274,8 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       const next = { ...l, ...patch };
       if ((patch.size !== undefined || patch.color !== undefined) && l.id) {
         if (patch.size !== undefined) {
-          const posibles = coloresCon(l.id, patch.size ?? '');
+          // El color se mantiene al cambiar de talla (todos los colores están en todas las tallas).
+          const posibles = coloresCon(l.id);
           if (posibles.length && !posibles.includes(next.color ?? '')) next.color = posibles[0];
         }
         const p = products.find((x) => x.id === l.id);
@@ -801,13 +804,11 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
                           </Select>
                         )}
                         {colores.length > 0 ? (
-                          <Select value={l.color ?? ''} onChange={(e) => updateLine(l.key, { color: e.target.value })} className="!py-1 !px-2 !text-[12px] min-w-0 flex-1">
-                            {colores.map((c) => (
-                              <option key={c} value={c}>
-                                {c || 'sin color'} ({qtyAt(sIdx, l.id!, vendeEn, l.size ?? '', c)})
-                              </option>
-                            ))}
-                          </Select>
+                          <ColorPicker
+                            value={l.color ?? ''}
+                            options={colores.map((c) => ({ color: c, qty: qtyAt(sIdx, l.id!, vendeEn, l.size ?? '', c) }))}
+                            onChange={(c) => updateLine(l.key, { color: c })}
+                          />
                         ) : (
                           <Input placeholder="Color" value={l.color ?? ''} onChange={(e) => updateLine(l.key, { color: e.target.value })} className="!py-1 !px-2 !text-[12px] min-w-0 flex-1" />
                         )}
@@ -1222,5 +1223,47 @@ function PrintsModal({ open, onClose, value, onSaved }: { open: boolean; onClose
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Lista de colores con buscador: se escribe para filtrar y muestra cuántas hay en esa talla. */
+function ColorPicker({ value, options, onChange }: { value: string; options: { color: string; qty: number }[]; onChange: (c: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const t = norm(q.trim());
+  const lista = options.filter((o) => !t || norm(o.color).includes(t));
+  const actual = options.find((o) => o.color === value);
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input
+        value={open ? q : `${value || 'sin color'}${actual ? ` (${actual.qty})` : ''}`}
+        placeholder="Buscar color…"
+        onFocus={() => { setOpen(true); setQ(''); }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && lista[0]) { onChange(lista[0].color); setOpen(false); (e.target as HTMLInputElement).blur(); }
+          if (e.key === 'Escape') { setOpen(false); (e.target as HTMLInputElement).blur(); }
+        }}
+        className="w-full rounded-md border border-[#e6e6e9] bg-[#fff] px-2 py-1 text-[12px] text-[#111]"
+      />
+      {open && (
+        <div className="absolute z-30 mt-1 max-h-60 w-full min-w-[180px] overflow-auto rounded-lg border border-[#e6e6e9] bg-[#fff] shadow-lg">
+          {lista.map((o) => (
+            <button
+              key={o.color}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { onChange(o.color); setOpen(false); }}
+              className={`flex w-full items-center justify-between px-2 py-1.5 text-left text-[12px] hover:bg-[#f4f4f5] ${o.color === value ? 'bg-[#eff6ff] font-semibold' : ''}`}
+            >
+              <span className={o.qty > 0 ? '' : 'text-[#9ca3af]'}>{o.color || 'sin color'}</span>
+              <span className={o.qty > 0 ? 'text-[#15803d]' : 'text-[#9ca3af]'}>{o.qty}</span>
+            </button>
+          ))}
+          {!lista.length && <div className="px-2 py-1.5 text-[12px] text-[#6b7280]">No hay colores con «{q}»</div>}
+        </div>
+      )}
+    </div>
   );
 }
