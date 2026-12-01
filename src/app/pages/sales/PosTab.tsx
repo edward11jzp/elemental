@@ -125,11 +125,13 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
   const [notes, setNotes] = useState('');
   const [doc, setDoc] = useState<DocType>('nota_entrega');
   const [pay, setPay] = useState<PayState>('pagado');
-  // Método obligatorio (sin valor por defecto). Con «extra» la venta se cobra con varios métodos.
-  const [method, setMethod] = useState('');
-  const [amt0, setAmt0] = useState('');
-  const [extra, setExtra] = useState<{ method: string; amount: string; local: string }[]>([]);
-  const [payCur, setPayCur] = useState<'USD' | 'BS'>('USD');
+  // Pagos de la venta: uno o varios métodos, cada uno con su monto en $ y en Bs (se calculan
+  // entre sí con la tasa). El método es obligatorio. «auto»: la primera línea sigue al total.
+  type Pago = { method: string; usd: string; bs: string; ref: string; auto: boolean };
+  const pagoVacio = (): Pago => ({ method: '', usd: '', bs: '', ref: '', auto: true });
+  const [pagos, setPagos] = useState<Pago[]>([pagoVacio()]);
+  const method = pagos[0]?.method ?? '';
+  const payCur: 'USD' | 'BS' = accountByKey(method)?.currency === 'BS' ? 'BS' : 'USD';
   const [date, setDate] = useState(todayVe());
   const [busy, setBusy] = useState(false);
   const [encargo, setEncargo] = useState(false);
@@ -361,10 +363,26 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
     const a = Number(iniAmt) || 0;
     setIniBs(a && Number(tasa) ? String(Math.round(a * Number(tasa) * 100) / 100) : '');
   }, [iniAmt, iniIsBs, iniBsTouched, tasa]);
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const pagadoUsd = r2(pagos.reduce((a, p) => a + (Number(p.usd) || 0), 0));
+  const pendienteUsd = r2(total - pagadoUsd);
+  // Con un solo pago (sin tocar), el monto sigue al total de la venta.
   useEffect(() => {
-    const a = accountByKey(method);
-    setPayCur(a?.currency === 'BS' ? 'BS' : 'USD');
-  }, [method]);
+    setPagos((prev) => (prev.length === 1 && prev[0].auto
+      ? [{ ...prev[0], usd: total ? String(r2(total)) : '', bs: total && tasaN ? String(r2(total * tasaN)) : '' }]
+      : prev));
+  }, [total, tasaN]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setPago = (i: number, patch: Partial<Pago>) =>
+    setPagos((prev) => prev.map((p, j) => {
+      if (j !== i) return p;
+      // Elegir el método o la referencia no suelta el monto automático; escribir un monto sí.
+      const n = { ...p, ...patch, auto: patch.usd !== undefined || patch.bs !== undefined ? false : p.auto };
+      const cop = accountByKey(n.method)?.currency === 'COP';
+      // $ ↔ Bs con la tasa del día (en pesos el monto local se escribe aparte).
+      if (patch.usd !== undefined && !cop) n.bs = Number(n.usd) && tasaN ? String(r2(Number(n.usd) * tasaN)) : '';
+      if (patch.bs !== undefined && !cop) n.usd = Number(n.bs) && tasaN ? String(r2(Number(n.bs) / tasaN)) : n.usd;
+      return n;
+    }));
 
   /* ---------- Tasas ---------- */
   const saveRates = async () => {
@@ -459,22 +477,18 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
   const complete = async () => {
     if (!lines.length) return toast.error('Agrega al menos un producto');
     const cobra = !aCredito && pay !== 'pendiente' && doc !== 'cotizacion';
-    let paySplit: { method: string; currency: string; amount: number; local: number | null }[] = [];
+    let paySplit: { method: string; currency: string; amount: number; local: number | null; ref?: string }[] = [];
     if (cobra) {
-      if (!method || extra.some((x) => !x.method)) return toast.error('Elige el método de pago');
-      if (extra.length) {
-        const rows = [{ method, amount: amt0, local: '' }, ...extra];
-        paySplit = rows.map((x) => {
-          const cur = accountByKey(x.method)?.currency ?? 'USD';
-          const amount = Math.round((Number(x.amount) || 0) * 100) / 100;
-          const local = cur === 'USD' ? null : Number(x.local) || (cur === 'BS' && tasaN ? Math.round(amount * tasaN * 100) / 100 : null);
-          return { method: x.method, currency: cur, amount, local };
-        });
-        if (paySplit.some((x) => x.amount <= 0)) return toast.error('Pon el monto de cada método');
-        const sum = paySplit.reduce((a, x) => a + x.amount, 0);
-        if (pay === 'pagado' && Math.abs(sum - total) > 0.01) return toast.error(`Los pagos suman ${fmt(sum)} y la venta es de ${fmt(total)}`);
-        if (sum > total + 0.01) return toast.error(`Los pagos suman ${fmt(sum)}, más que la venta (${fmt(total)})`);
-      }
+      if (pagos.some((p) => !p.method)) return toast.error('Elige el método de pago');
+      paySplit = pagos.map((p) => {
+        const cur = accountByKey(p.method)?.currency ?? 'USD';
+        return { method: p.method, currency: cur, amount: r2(Number(p.usd) || 0), local: cur === 'USD' ? null : Number(p.bs) || null, ref: p.ref.trim() || undefined };
+      });
+      if (paySplit.some((x) => x.amount <= 0)) return toast.error('Pon el monto de cada pago');
+      // No se factura si falta dinero (salvo que se marque como parcial).
+      if (pay === 'pagado' && pendienteUsd > 0.01)
+        return toast.error(`Falta por cobrar ${fmt(pendienteUsd)}${tasaN ? ` (Bs ${r2(pendienteUsd * tasaN).toLocaleString('es-VE')})` : ''}`);
+      if (pendienteUsd < -0.01) return toast.error(`Los pagos suman ${fmt(pagadoUsd)}, más que la venta (${fmt(total)})`);
     }
     const ini = aCredito ? Math.round((Number(iniAmt) || 0) * 100) / 100 : 0;
     if (ini > total + 0.005) return toast.error('El abono inicial supera el total');
@@ -493,7 +507,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
         discount: disc,
         taxRate: taxR,
         pay: aCredito ? ('pendiente' as const) : pay,
-        payMethod: aCredito || pay === 'pendiente' ? null : extra.length ? 'mixto' : method || null,
+        payMethod: aCredito || pay === 'pendiente' ? null : pagos.length > 1 ? 'mixto' : method || null,
         paySplit,
         payCurrency: aCredito || pay === 'pendiente' ? null : payCur,
         docCurrency: docCur,
@@ -526,7 +540,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       setLines([]);
       setEncargo(false);
       setEnvio(false);
-      setMethod(''); setAmt0(''); setExtra([]);
+      setPagos([pagoVacio()]);
       ctx.loadQuote(null);
       setDiscount('0');
       setNotes('');
@@ -920,62 +934,52 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
             </Select>
           </div>
 
-          {!aCredito && pay !== 'pendiente' && (
-            <div className="grid grid-cols-2 gap-2">
-              <Select value={method} onChange={(e) => setMethod(e.target.value)} title="Con qué te pagaron" className={method ? '' : '!border-[#f59e0b]'}>
-                <option value="">— Método de pago —</option>
-                {MONEY_ACCOUNTS.map((m) => (
-                  <option key={m.key} value={m.key}>{m.icon} {m.name}</option>
-                ))}
-              </Select>
-              {extra.length ? (
-                <Input type="number" step="0.01" min={0} placeholder="$ de este método" value={amt0} onChange={(e) => setAmt0(e.target.value)} />
-              ) : (
-                <Select value={payCur} onChange={(e) => setPayCur(e.target.value as 'USD' | 'BS')} title="Moneda en que recibiste el pago">
-                  <option value="BS">Cobrado en Bs</option>
-                  <option value="USD">Cobrado en $</option>
-                </Select>
-              )}
-              {extra.map((x, i) => {
-                const cur = accountByKey(x.method)?.currency ?? 'USD';
-                const set = (patch: Partial<typeof x>) => setExtra((prev) => prev.map((y, j) => (j === i ? { ...y, ...patch } : y)));
+          {!aCredito && pay !== 'pendiente' && doc !== 'cotizacion' && (
+            <div className="space-y-2">
+              {pagos.map((p, i) => {
+                const cur = accountByKey(p.method)?.currency ?? 'USD';
                 return (
-                  <div key={i} className="col-span-2 grid grid-cols-[1fr_1fr_auto] gap-2">
-                    <Select value={x.method} onChange={(e) => set({ method: e.target.value, local: '' })} className={x.method ? '' : '!border-[#f59e0b]'}>
-                      <option value="">— Método —</option>
-                      {MONEY_ACCOUNTS.map((m) => <option key={m.key} value={m.key}>{m.icon} {m.name}</option>)}
-                    </Select>
-                    <div className="flex gap-1">
-                      <Input type="number" step="0.01" min={0} placeholder="$" value={x.amount} onChange={(e) => set({ amount: e.target.value })} />
-                      {cur !== 'USD' && (
-                        <Input type="number" step="0.01" min={0} title={`Cuánto entró en ${cur === 'BS' ? 'Bs' : 'COP'}`}
-                          placeholder={cur === 'BS' ? (Number(x.amount) && tasaN ? 'Bs ' + Math.round(Number(x.amount) * tasaN) : 'Bs') : 'COP'}
-                          value={x.local} onChange={(e) => set({ local: e.target.value })} />
+                  <div key={i} className="rounded-lg border border-[#ececef] p-2 space-y-1.5">
+                    <div className="flex gap-2">
+                      <Select value={p.method} onChange={(e) => setPago(i, { method: e.target.value })} className={p.method ? '' : '!border-[#f59e0b]'}>
+                        <option value="">— Método de pago —</option>
+                        {MONEY_ACCOUNTS.map((m) => <option key={m.key} value={m.key}>{m.icon} {m.name}</option>)}
+                      </Select>
+                      {pagos.length > 1 && (
+                        <button type="button" className="px-1 text-[#dc2626]" title="Quitar pago" onClick={() => setPagos((prev) => prev.filter((_, j) => j !== i))}>🗑</button>
                       )}
                     </div>
-                    <button type="button" className="px-1 text-[#6b7280]" title="Quitar" onClick={() => setExtra((prev) => prev.filter((_, j) => j !== i))}>✕</button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[11px] text-[#6b7280]">Monto en USD ($)</span>
+                        <Input type="number" step="0.01" min={0} value={p.usd} onChange={(e) => setPago(i, { usd: e.target.value })} className="!py-1" />
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-[#6b7280]">{cur === 'COP' ? 'Monto en COP' : 'Monto en Bs'}</span>
+                        <Input type="number" step="0.01" min={0} value={p.bs} onChange={(e) => setPago(i, { bs: e.target.value })} className="!py-1" />
+                      </div>
+                    </div>
+                    <Input placeholder="Referencia (opcional)" value={p.ref} onChange={(e) => setPago(i, { ref: e.target.value })} className="!py-1 !text-[12px]" />
                   </div>
                 );
               })}
-              <div className="col-span-2 flex items-center justify-between text-[12px]">
-                <button
-                  type="button"
-                  className="text-[#1d4ed8]"
-                  onClick={() => {
-                    // Al pasar a mixto, lo que falta se propone en la nueva línea.
-                    if (!extra.length) setAmt0('');
-                    const pagado = extra.length ? (Number(amt0) || 0) + extra.reduce((a, x) => a + (Number(x.amount) || 0), 0) : total;
-                    const falta = Math.max(0, Math.round((total - pagado) * 100) / 100);
-                    setExtra((prev) => [...prev, { method: '', amount: falta ? String(falta) : '', local: '' }]);
-                  }}
-                >
-                  ＋ Pagar con otro método (mixto)
-                </button>
-                {extra.length > 0 && (() => {
-                  const sum = (Number(amt0) || 0) + extra.reduce((a, x) => a + (Number(x.amount) || 0), 0);
-                  const falta = Math.round((total - sum) * 100) / 100;
-                  return <span className={Math.abs(falta) > 0.01 ? 'text-[#dc2626]' : 'text-[#15803d]'}>{Math.abs(falta) <= 0.01 ? '✓ Cuadra' : falta > 0 ? `Falta ${fmt(falta)}` : `Sobra ${fmt(-falta)}`}</span>;
-                })()}
+              <button
+                type="button"
+                onClick={() => setPagos((prev) => {
+                  const falta = Math.max(0, pendienteUsd);
+                  return [...prev.map((x) => ({ ...x, auto: false })),
+                    { method: '', usd: falta ? String(falta) : '', bs: falta && tasaN ? String(r2(falta * tasaN)) : '', ref: '', auto: false }];
+                })}
+                className="w-full rounded-lg bg-[#eff6ff] py-2 text-[13px] text-[#1d4ed8]"
+              >
+                ＋ Agregar pago
+              </button>
+              {pagos.some((p) => !p.method) && <p className="text-[12px] text-[#dc2626]">Debes seleccionar <b>un método de pago</b> para continuar.</p>}
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[12px]">
+                <span className="text-[#6b7280]">Pagado: <b className="text-[#111]">{fmt(pagadoUsd)}</b>{tasaN ? ` (Bs ${r2(pagadoUsd * tasaN).toLocaleString('es-VE')})` : ''}</span>
+                <span className={pendienteUsd > 0.01 ? 'text-[#dc2626]' : pendienteUsd < -0.01 ? 'text-[#b45309]' : 'text-[#15803d]'}>
+                  {pendienteUsd < -0.01 ? 'Sobra' : 'Pendiente'}: <b>{fmt(Math.abs(pendienteUsd))}</b>{tasaN ? ` (Bs ${r2(Math.abs(pendienteUsd) * tasaN).toLocaleString('es-VE')})` : ''}
+                </span>
               </div>
             </div>
           )}
@@ -1004,7 +1008,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
             )}
           </div>
 
-          <Btn variant="success" className="w-full !py-3 !text-[14px]" disabled={busy} onClick={complete}>
+          <Btn variant="success" className="w-full !py-3 !text-[14px]" disabled={busy || (!aCredito && pay === 'pagado' && doc !== 'cotizacion' && (pendienteUsd > 0.01 || pagos.some((p) => !p.method)))} onClick={complete}>
             {busy ? 'Registrando…' : '✓ Completar venta'}
           </Btn>
           <p className="text-[11px] text-[#9ca3af] text-center">Descuenta inventario y genera el documento automáticamente.</p>
