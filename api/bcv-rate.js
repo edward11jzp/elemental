@@ -22,7 +22,8 @@ async function fetchRates() {
     const html = await getBcvHtml();
     const pick = (id) => {
       const blk = html.match(new RegExp('id="' + id + '"([\\s\\S]{0,800}?)<\\/div>\\s*<\\/div>'));
-      const n = blk && blk[1].match(/([0-9]{1,6},[0-9]{2,10})/);
+      // Acepta punto de miles (1.117,90) y sin él (1117,90); antes se cortaba en el punto.
+      const n = blk && blk[1].match(/([0-9]{1,3}(?:\.[0-9]{3})+,[0-9]{2,10}|[0-9]{1,7},[0-9]{2,10})/);
       return n ? numVE(n[1]) : 0;
     };
     const usd = pick('dolar');
