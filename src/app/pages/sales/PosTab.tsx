@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useApp } from '../../context';
 import { Btn, Card, Input, Label, Modal, Pills, Select, Textarea, cx } from '../../components/admin/ui';
 import { fetchProviderPayments, loadLinks } from '../../lib/payconf';
+import { printTicket } from '../../lib/salesPrint';
 import { addSalePayment, createSale, fmt, todayVe, PAY_STATES, DOC_TYPES, type DocType, type PayState } from '../../lib/sales';
 import { createCustomer, fetchBcv, MONEY_ACCOUNTS, saveAdminSetting, accountByKey, saveAdminSetting as saveSetting, type Customer, type PrintOpt } from '../../lib/adminData';
 import { getColorUpcharge, getSizeUpcharge } from '../../lib/pricing';
@@ -474,8 +475,11 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
   };
 
   /* ---------- Completar venta ---------- */
-  const complete = async () => {
+  // 'venta' = procesar y cobrar (nota de entrega); 'guardar' / 'imprimir' = presupuesto (cotización,
+  // no cobra ni toca inventario; queda en Presupuestos para facturarlo cuando el cliente confirme).
+  const complete = async (modo: 'venta' | 'guardar' | 'imprimir' = 'venta') => {
     if (!lines.length) return toast.error('Agrega al menos un producto');
+    const doc: DocType = modo === 'venta' ? 'nota_entrega' : 'cotizacion';
     const cobra = !aCredito && pay !== 'pendiente' && doc !== 'cotizacion';
     let paySplit: { method: string; currency: string; amount: number; local: number | null; ref?: string }[] = [];
     if (cobra) {
@@ -501,9 +505,9 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
         customer: customer?.name ?? '',
         email: customer?.email ?? '',
         items: lines.map((l) => ({ id: l.id, free: !!l.free, name: l.name, size: l.size ?? null, color: l.color || null, qty: l.qty, price: l.price, cost: l.cost, prints: l.prints ?? [], deliverNow: l.free ? l.qty : (l.entregar ?? 0) })),
-        encargo,
-        shipping: envio,
-        fromQuote: quote?.id ?? null,
+        encargo: doc === 'cotizacion' ? false : encargo,
+        shipping: doc === 'cotizacion' ? false : envio,
+        fromQuote: doc === 'cotizacion' ? null : quote?.id ?? null,
         discount: disc,
         taxRate: taxR,
         pay: aCredito ? ('pendiente' as const) : pay,
@@ -545,6 +549,13 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       setDiscount('0');
       setNotes('');
       await ctx.reloadSales();
+      if (doc === 'cotizacion') {
+        toast.success(`Presupuesto ${sale.id} guardado · está en 📝 Presupuestos`);
+        if (modo === 'imprimir') {
+          try { printTicket(sale, settings.company, settings.rates.exchangeRate); } catch { ctx.openInvoice(sale.id); }
+        }
+        return;
+      }
       ctx.openInvoice(sale.id);
       toast.success(`Venta ${sale.id} registrada · inventario actualizado${aCredito ? (ini > 0 ? ` · abono inicial ${fmt(ini)}` : ' · a crédito') : ''}`);
     } catch (e: any) {
@@ -905,28 +916,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
 
           <Textarea rows={2} placeholder="Notas de la venta…" value={notes} onChange={(e) => setNotes(e.target.value)} />
 
-          <div className="grid grid-cols-2 gap-2">
-            <div className="relative flex gap-1">
-              <Select value={doc} onChange={(e) => { setDoc(e.target.value as DocType); if (e.target.value === 'cotizacion') toggleEncargo(false); }}>
-                {DOC_TYPES.filter((d) => d.key === 'nota_entrega' || d.key === 'cotizacion').map((d) => (
-                  <option key={d.key} value={d.key}>{d.label}</option>
-                ))}
-              </Select>
-              <button
-                type="button"
-                onClick={() => setShowDocHelp((v) => !v)}
-                className="shrink-0 h-[38px] w-7 rounded-lg border border-[#e6e6e9] text-[12px] text-[#6b7280]"
-                aria-label="¿Qué es cada documento?"
-              >
-                ?
-              </button>
-              {showDocHelp && (
-                <div className="absolute z-10 top-full mt-1 left-0 w-64 rounded-lg border border-[#e6e6e9] bg-[#fff] p-3 text-[12px] shadow-lg space-y-1" onClick={() => setShowDocHelp(false)}>
-                  <div><b>Nota de entrega</b> · el cliente recibió la mercancía. Es la de uso diario.</div>
-                  <div><b>Cotización</b> · sólo precios. No es venta ni toca inventario.</div>
-                </div>
-              )}
-            </div>
+          <div>
             <Select value={aCredito ? 'pendiente' : pay} disabled={aCredito} onChange={(e) => setPay(e.target.value as PayState)}>
               {PAY_STATES.filter((p) => ['pagado', 'parcial', 'pendiente'].includes(p.key)).map((p) => (
                 <option key={p.key} value={p.key}>{p.label}</option>
@@ -1008,10 +998,19 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
             )}
           </div>
 
-          <Btn variant="success" className="w-full !py-3 !text-[14px]" disabled={busy || (!aCredito && pay === 'pagado' && doc !== 'cotizacion' && (pendienteUsd > 0.01 || pagos.some((p) => !p.method)))} onClick={complete}>
-            {busy ? 'Registrando…' : '✓ Completar venta'}
+          {/* Presupuesto o venta, todo en el mismo lugar. */}
+          <div className="grid grid-cols-2 gap-2">
+            <Btn variant="ghost" className="!text-[12px]" disabled={busy} onClick={() => complete('imprimir')} title="Guarda el presupuesto e imprime el ticket para el cliente">
+              🖨 Imprimir presupuesto
+            </Btn>
+            <Btn variant="ghost" className="!text-[12px] !bg-[#eff6ff] !text-[#1d4ed8]" disabled={busy} onClick={() => complete('guardar')} title="Lo deja guardado en Presupuestos, sin cobrar ni tocar inventario">
+              {quote ? 'Guardar como presupuesto nuevo' : '💾 Guardar presupuesto'}
+            </Btn>
+          </div>
+          <Btn variant="success" className="w-full !py-3 !text-[14px]" disabled={busy || (!aCredito && pay === 'pagado' && (pendienteUsd > 0.01 || pagos.some((p) => !p.method)))} onClick={() => complete('venta')}>
+            {busy ? 'Registrando…' : '✓ Procesar y cobrar'}
           </Btn>
-          <p className="text-[11px] text-[#9ca3af] text-center">Descuenta inventario y genera el documento automáticamente.</p>
+          <p className="text-[11px] text-[#9ca3af] text-center">Procesar y cobrar descuenta inventario y genera la nota. El presupuesto no cobra ni toca inventario.</p>
         </Card>
       </div>
 
