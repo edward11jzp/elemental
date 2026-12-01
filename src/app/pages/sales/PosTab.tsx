@@ -301,6 +301,33 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
 
   const removeLine = (key: string) => setLines((prev) => prev.filter((l) => l.key !== key));
 
+  // Otra línea del mismo producto (otra talla o color), justo debajo, sin límite de líneas.
+  // Propone la primera combinación talla/color que aún no está en la venta.
+  const addVariant = (l: Line) => {
+    const p = products.find((x) => x.id === l.id);
+    if (!p) return;
+    const usadas = new Set(lines.map((x) => x.key));
+    const conStock = [...filasDe(p.id)].sort((a, b) => rankTalla(a.size) - rankTalla(b.size));
+    const tallas = ordenTallas([...new Set([...conStock.map((r) => r.size), ...(p.sizes ?? [])])]);
+    const colores = [...new Set([...conStock.map((r) => r.color), ...(p.colors ?? [])])];
+    const candidatas = [
+      ...conStock.map((r) => ({ size: r.size, color: r.color })),
+      ...tallas.flatMap((t) => (colores.length ? colores : ['']).map((c) => ({ size: t, color: c }))),
+    ];
+    const v = candidatas.find((c) => !usadas.has(lineKey({ id: p.id, size: c.size, color: c.color }))) ?? { size: l.size ?? '', color: l.color ?? '' };
+    const key = lineKey({ id: p.id, size: v.size, color: v.color });
+    if (usadas.has(key)) return toast('Ya están todas las tallas y colores de este producto en la venta');
+    const nueva: Line = {
+      key, id: p.id, name: p.name, image: p.image, sizes: p.sizes, size: v.size, color: v.color, qty: 1,
+      price: basePrice(p, mode) + getSizeUpcharge(v.size, p) + getColorUpcharge(v.color),
+      stock: qtyAt(sIdx, p.id, vendeEn, v.size, v.color),
+    };
+    setLines((prev) => {
+      const i = prev.findIndex((x) => x.key === l.key);
+      return [...prev.slice(0, i + 1), nueva, ...prev.slice(i + 1)];
+    });
+  };
+
   // Totales
   const sub = lines.reduce((a, l) => a + l.price * l.qty, 0);
   const disc = Number(discount) || 0;
@@ -804,6 +831,11 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
                     <QtyBtn onClick={() => updateLine(l.key, { qty: l.qty + 1 })}>+</QtyBtn>
                   </div>
                 </div>
+                {!l.free && l.id && (
+                  <button type="button" onClick={() => addVariant(l)} className="mt-1 text-[11px] text-[#1d4ed8]">
+                    ＋ otra talla / color de {l.name}
+                  </button>
+                )}
                 {encargo && !l.free && (
                   <div className="flex items-center gap-2 mt-1.5 text-[12px] text-[#6b7280]">
                     <span>📦 Entregar hoy</span>
