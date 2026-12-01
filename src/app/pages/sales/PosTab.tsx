@@ -5,7 +5,7 @@ import { useApp } from '../../context';
 import { Btn, Card, Input, Label, Modal, Pills, Select, Textarea, cx } from '../../components/admin/ui';
 import { fetchProviderPayments, loadLinks } from '../../lib/payconf';
 import { printTicket } from '../../lib/salesPrint';
-import { addSalePayment, createSale, fmt, todayVe, PAY_STATES, DOC_TYPES, type DocType, type PayState } from '../../lib/sales';
+import { addSalePayment, createSale, updateQuote, fmt, todayVe, PAY_STATES, DOC_TYPES, type DocType, type PayState } from '../../lib/sales';
 import { createCustomer, fetchBcv, MONEY_ACCOUNTS, saveAdminSetting, accountByKey, saveAdminSetting as saveSetting, type Customer, type PrintOpt } from '../../lib/adminData';
 import { getColorUpcharge, getSizeUpcharge } from '../../lib/pricing';
 import type { Product } from '../../types';
@@ -477,7 +477,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
   /* ---------- Completar venta ---------- */
   // 'venta' = procesar y cobrar (nota de entrega); 'guardar' / 'imprimir' = presupuesto (cotización,
   // no cobra ni toca inventario; queda en Presupuestos para facturarlo cuando el cliente confirme).
-  const complete = async (modo: 'venta' | 'guardar' | 'imprimir' = 'venta') => {
+  const complete = async (modo: 'venta' | 'guardar' | 'imprimir' | 'actualizar' = 'venta') => {
     if (!lines.length) return toast.error('Agrega al menos un producto');
     const doc: DocType = modo === 'venta' ? 'nota_entrega' : 'cotizacion';
     const cobra = !aCredito && pay !== 'pendiente' && doc !== 'cotizacion';
@@ -524,7 +524,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       };
       let sale;
       try {
-        sale = await createSale(payload);
+        sale = (modo === 'actualizar' || modo === 'imprimir') && quote ? await updateQuote(quote.id, payload) : await createSale(payload);
       } catch (e: any) {
         // Límite de crédito: avisa y admin/gerente pueden aprobar igual.
         const m = /LIMIT\|([^|]*)\|([^|]*)\|([^|]*)\|([^|\s]*)/.exec(e?.message ?? '');
@@ -550,7 +550,7 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
       setNotes('');
       await ctx.reloadSales();
       if (doc === 'cotizacion') {
-        toast.success(`Presupuesto ${sale.id} guardado · está en 📝 Presupuestos`);
+        toast.success(`Presupuesto ${sale.id} ${modo === 'actualizar' ? 'actualizado' : 'guardado'} · está en 📝 Presupuestos`);
         if (modo === 'imprimir') {
           try { printTicket(sale, settings.company, settings.rates.exchangeRate); } catch { ctx.openInvoice(sale.id); }
         }
@@ -1003,8 +1003,8 @@ export default function PosTab({ ctx }: { ctx: SalesCtx }) {
             <Btn variant="ghost" className="!text-[12px]" disabled={busy} onClick={() => complete('imprimir')} title="Guarda el presupuesto e imprime el ticket para el cliente">
               🖨 Imprimir presupuesto
             </Btn>
-            <Btn variant="ghost" className="!text-[12px] !bg-[#eff6ff] !text-[#1d4ed8]" disabled={busy} onClick={() => complete('guardar')} title="Lo deja guardado en Presupuestos, sin cobrar ni tocar inventario">
-              {quote ? 'Guardar como presupuesto nuevo' : '💾 Guardar presupuesto'}
+            <Btn variant="ghost" className="!text-[12px] !bg-[#eff6ff] !text-[#1d4ed8]" disabled={busy} onClick={() => complete(quote ? 'actualizar' : 'guardar')} title="Lo deja guardado en Presupuestos, sin cobrar ni tocar inventario">
+              {quote ? `💾 Actualizar presupuesto ${quote.id}` : '💾 Guardar presupuesto'}
             </Btn>
           </div>
           <Btn variant="success" className="w-full !py-3 !text-[14px]" disabled={busy || (!aCredito && pay === 'pagado' && (pendienteUsd > 0.01 || pagos.some((p) => !p.method)))} onClick={() => complete('venta')}>

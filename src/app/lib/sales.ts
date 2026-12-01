@@ -186,6 +186,17 @@ export async function setSaleShipping(id: string, on: boolean) {
   if (error) throw new Error(error.message);
 }
 
+export async function updateQuote(id: string, s: NewSale): Promise<Sale> {
+  const { data, error } = await supabase.rpc('update_quote', { p_id: id, p: s });
+  if (error) throw new Error(error.message);
+  return rowToSale(data);
+}
+
+export async function discardQuote(id: string) {
+  const { error } = await supabase.rpc('discard_quote', { p_id: id });
+  if (error) throw new Error(error.message);
+}
+
 export async function voidSale(id: string, reason: string) {
   const { data, error } = await supabase.rpc('void_sale', { p_id: id, p_reason: reason });
   if (error) throw new Error(error.message);
